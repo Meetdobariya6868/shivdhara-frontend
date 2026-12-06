@@ -77,3 +77,21 @@ including the server-state vs UI-state vs form-state split.
 | --------------- | --------------------------- | ------------------------ |
 | `VITE_API_URL`  | `http://localhost:8000/api` | Base URL of the Laravel API |
 | `VITE_APP_NAME` | `Shivdhara`                 | Display name             |
+| `VITE_WHATSAPP_COUNTRY_CODE` | `91`           | Country code for WhatsApp links |
+
+Per-environment build files are committed (public values only, never secrets):
+`.env.uat` (used by `npm run build:uat`) and `.env.production` (used by `npm run build`).
+Every key in `.env.example` must exist in both — `npm run check:env -- uat` checks it.
+
+## Environments & deployment
+
+Three environments — **local → UAT → production** — deployed by GitHub Actions
+(`.github/workflows/deploy.yml`):
+
+| Environment | Website                              | Deploys when                       |
+| ----------- | ------------------------------------ | ---------------------------------- |
+| UAT         | `https://app.uat.shivdharamarbo.com` | push to `uat`                      |
+| Production  | `https://app.shivdharamarbo.com`     | **Run workflow** on `main` (only if `main` == `uat`) |
+
+Step-by-step guide (shared with the backend):
+[shivdhara-backend/docs/DEPLOYMENT.md](https://github.com/Meetdobariya6868/shivdhara-backend/blob/main/docs/DEPLOYMENT.md).
