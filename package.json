@@ -6,7 +6,10 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc -b && vite build",
+    "build:uat": "tsc -b && vite build --mode uat",
     "preview": "vite preview",
+    "test:deploy": "node --test scripts/deploy/lib.test.mjs",
+    "check:env": "node scripts/deploy/cli.mjs check-env",
     "lint": "eslint .",
     "lint:fix": "eslint . --fix",
     "typecheck": "tsc -b --noEmit",

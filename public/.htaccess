@@ -1,0 +1,11 @@
+# Single-page app: serve index.html for every path that isn't a real file or folder,
+# so deep links and page refreshes work with React Router (createBrowserRouter).
+# Shipped inside every build (Vite copies public/ to dist/).
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+  RewriteBase /
+  RewriteRule ^index\.html$ - [L]
+  RewriteCond %{REQUEST_FILENAME} !-f
+  RewriteCond %{REQUEST_FILENAME} !-d
+  RewriteRule . /index.html [L]
+</IfModule>

@@ -1,0 +1,161 @@
+name: Deploy
+
+# Promotion path: local → uat → production. Full guide: shivdhara-backend docs/DEPLOYMENT.md
+#   push to any branch           → checks only
+#   push to `uat`                → checks, then build with .env.uat and deploy to UAT
+#   "Run workflow" on `main`     → checks, then build with .env.production and deploy (only if main == uat)
+#
+# The web root path and SSH details are GitHub secrets (this repo is public).
+# Never echo them, never `set -x`.
+
+on:
+  push:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Dry run: list what would change on the server, change nothing'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Deploy helper tests
+        run: npm run test:deploy
+
+  resolve:
+    needs: checks
+    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'uat'
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.target.outputs.name }}
+      mode: ${{ steps.target.outputs.mode }}
+      url: ${{ steps.target.outputs.url }}
+      require_same_as: ${{ steps.target.outputs.require_same_as }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+      - name: Which environment does this branch deploy to?
+        id: target
+        run: node scripts/deploy/cli.mjs resolve "$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+
+  deploy:
+    needs: resolve
+    runs-on: ubuntu-latest
+    environment:
+      name: ${{ needs.resolve.outputs.name }}
+      url: ${{ needs.resolve.outputs.url }}
+    concurrency:
+      group: deploy-frontend-${{ needs.resolve.outputs.name }}
+      cancel-in-progress: false
+    env:
+      WEB_ROOT: ${{ secrets.WEB_ROOT }}
+      DRY_RUN: ${{ inputs.dry_run == true }}
+      TARGET_NAME: ${{ needs.resolve.outputs.name }}
+      MODE: ${{ needs.resolve.outputs.mode }}
+      URL: ${{ needs.resolve.outputs.url }}
+      SAME_AS: ${{ needs.resolve.outputs.require_same_as }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+
+      - name: Check this environment's secrets exist
+        run: |
+          if [ -z "$WEB_ROOT" ]; then
+            echo "::error::Secret WEB_ROOT must be set on the '$TARGET_NAME' environment (Settings → Environments)."
+            exit 1
+          fi
+
+      - name: Production gets exactly what UAT has
+        if: env.SAME_AS != ''
+        run: |
+          git fetch --no-tags origin "$SAME_AS"
+          if ! git diff --quiet "origin/$SAME_AS" HEAD; then
+            echo "::error::'$GITHUB_REF_NAME' differs from '$SAME_AS'. Merge $SAME_AS into $GITHUB_REF_NAME first, so production receives exactly what was tested on UAT."
+            exit 1
+          fi
+
+      - run: npm ci
+
+      - name: Check .env.${{ env.MODE }} has every setting
+        run: npm run check:env -- "$MODE"
+
+      - name: Build for ${{ env.MODE }}
+        run: npm run build -- --mode "$MODE"
+
+      - name: Set up SSH
+        env:
+          SSH_HOST: ${{ secrets.SSH_HOST }}
+          SSH_PORT: ${{ secrets.SSH_PORT }}
+          SSH_USER: ${{ secrets.SSH_USER }}
+          SSH_PRIVATE_KEY: ${{ secrets.SSH_PRIVATE_KEY }}
+          SSH_KNOWN_HOSTS: ${{ secrets.SSH_KNOWN_HOSTS }}
+        run: |
+          install -m 700 -d ~/.ssh
+          printf '%s\n' "$SSH_PRIVATE_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$SSH_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          {
+            echo "Host target"
+            echo "  HostName $SSH_HOST"
+            echo "  Port $SSH_PORT"
+            echo "  User $SSH_USER"
+            echo "  IdentityFile ~/.ssh/deploy_key"
+            echo "  IdentitiesOnly yes"
+            echo "  StrictHostKeyChecking yes"
+            echo "  BatchMode yes"
+            echo "  ServerAliveInterval 30"
+          } > ~/.ssh/config
+          chmod 600 ~/.ssh/config
+          ssh target true
+          echo "SSH connection OK."
+
+      - name: Dry run — what would change on the server
+        if: env.DRY_RUN == 'true'
+        run: |
+          rsync -az --delete --dry-run --itemize-changes \
+            --exclude-from=deploy/rsync-excludes.txt dist/ "target:$WEB_ROOT/"
+          echo "Dry run only — nothing was changed."
+
+      - name: Upload build
+        if: env.DRY_RUN != 'true'
+        run: |
+          rsync -az --delete --chmod=D755,F644 \
+            --exclude-from=deploy/rsync-excludes.txt dist/ "target:$WEB_ROOT/"
+
+      - name: Health check
+        if: env.DRY_RUN != 'true'
+        run: curl -fsS --retry 5 --retry-delay 5 --retry-all-errors -o /dev/null "$URL"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### Frontend → $TARGET_NAME"
+            echo "- Commit: \`${GITHUB_SHA::7}\`"
+            echo "- Build mode: $MODE"
+            echo "- Dry run: $DRY_RUN"
+            echo "- Result: ${{ job.status }}"
+          } >> "$GITHUB_STEP_SUMMARY"

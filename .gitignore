@@ -12,10 +12,13 @@ dist
 dist-ssr
 *.local
 
-# Environment files (commit .env.example only)
+# Environment files. Committed: .env.example and the per-environment BUILD files
+# (.env.uat, .env.production) — they hold public values only, never secrets.
 .env
 .env.*
 !.env.example
+!.env.uat
+!.env.production
 
 # Editor directories and files
 .vscode/*

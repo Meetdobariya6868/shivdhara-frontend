@@ -1,0 +1,14 @@
+{
+  "uat": {
+    "branch": "uat",
+    "mode": "uat",
+    "url": "https://app.uat.shivdharamarbo.com",
+    "require_same_as": null
+  },
+  "production": {
+    "branch": "main",
+    "mode": "production",
+    "url": "https://app.shivdharamarbo.com",
+    "require_same_as": "uat"
+  }
+}
