@@ -5,7 +5,7 @@ name: Deploy
 #   push to `uat`                → checks, then build with .env.uat and deploy to UAT
 #   "Run workflow" on `main`     → checks, then build with .env.production and deploy (only if main == uat)
 #
-# The web root path and SSH details are GitHub secrets (this repo is public).
+# The web root path and SSH details are GitHub environment secrets (this repo is public).
 # Never echo them, never `set -x`.
 
 on:
@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       dry_run:
-        description: 'Dry run: list what would change on the server, change nothing'
+        description: 'Dry run: count what would change on the server, change nothing'
         type: boolean
         default: false
 
@@ -28,8 +28,8 @@ jobs:
   checks:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -49,8 +49,8 @@ jobs:
       url: ${{ steps.target.outputs.url }}
       require_same_as: ${{ steps.target.outputs.require_same_as }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
       - name: Which environment does this branch deploy to?
@@ -73,11 +73,14 @@ jobs:
       MODE: ${{ needs.resolve.outputs.mode }}
       URL: ${{ needs.resolve.outputs.url }}
       SAME_AS: ${{ needs.resolve.outputs.require_same_as }}
+      # Shared by the dry run and the real upload, so the dry run shows what the upload does.
+      # --checksum: only files whose content changed are sent (the build resets every mtime).
+      RSYNC_FLAGS: -az --checksum --delete --chmod=D755,F644 --exclude-from=deploy/rsync-excludes.txt
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           fetch-depth: 0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: npm
@@ -133,18 +136,27 @@ jobs:
           ssh target true
           echo "SSH connection OK."
 
-      - name: Dry run — what would change on the server
+      # The upload deletes whatever is not in the build, so it only ever runs into a folder
+      # marked "shivdhara-frontend:<environment>" that holds no other application.
+      - name: Check the server folder is this environment's web folder
+        run: ssh target bash -s -- "$WEB_ROOT" "shivdhara-frontend:$TARGET_NAME" < deploy/server/check-target.sh
+
+      # Counts only: file names on the server stay out of this public log.
+      - name: Dry run — how much would change on the server
         if: env.DRY_RUN == 'true'
         run: |
-          rsync -az --delete --dry-run --itemize-changes \
-            --exclude-from=deploy/rsync-excludes.txt dist/ "target:$WEB_ROOT/"
+          # shellcheck disable=SC2086 # RSYNC_FLAGS is a list of flags
+          rsync $RSYNC_FLAGS --dry-run --itemize-changes dist/ "target:$WEB_ROOT/" > "$RUNNER_TEMP/plan.txt"
+          echo "Files to upload (new or changed): $(grep -c '^[<>]f' "$RUNNER_TEMP/plan.txt" || true)"
+          echo "Files or folders to delete: $(grep -c '^\*deleting' "$RUNNER_TEMP/plan.txt" || true)"
           echo "Dry run only — nothing was changed."
 
       - name: Upload build
         if: env.DRY_RUN != 'true'
         run: |
-          rsync -az --delete --chmod=D755,F644 \
-            --exclude-from=deploy/rsync-excludes.txt dist/ "target:$WEB_ROOT/"
+          test -f dist/.htaccess
+          # shellcheck disable=SC2086 # RSYNC_FLAGS is a list of flags
+          rsync $RSYNC_FLAGS dist/ "target:$WEB_ROOT/"
 
       - name: Health check
         if: env.DRY_RUN != 'true'
