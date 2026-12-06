@@ -10,6 +10,7 @@ name: Deploy
 
 on:
   push:
+    branches: ['**'] # branches only — a tag named "uat" or "main" must never deploy
   workflow_dispatch:
     inputs:
       dry_run:
@@ -40,7 +41,7 @@ jobs:
 
   resolve:
     needs: checks
-    if: github.event_name == 'workflow_dispatch' || github.ref_name == 'uat'
+    if: github.ref_type == 'branch' && (github.event_name == 'workflow_dispatch' || github.ref_name == 'uat')
     runs-on: ubuntu-latest
     outputs:
       name: ${{ steps.target.outputs.name }}
